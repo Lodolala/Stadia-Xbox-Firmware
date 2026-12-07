@@ -251,6 +251,24 @@ def flashFirmware(dev):
     fl.flash_erase_region(fw_info.partition_info.offset, len(fw))
     fl.write_memory(fw_info.partition_info.offset, fw)
 
+    # 写后校验：flashloader 可能报成功但 flash 实际没写进去（写保护、flash 配置不匹配等）。
+    # 只校验镜像开头 64 字节：单字（4 字节）读取在原厂 flashloader 上是可靠的，
+    # 多字节读取在部分机器上会返回 status 0x27d8。
+    verify_len = min(len(fw), 64)
+    offset = fw_info.partition_info.offset
+    back = b''
+    for i in range(0, verify_len, 4):
+        word = fl.read32(offset + i)
+        back += struct.pack('<I', word if word is not None else 0)
+    if back != fw[:verify_len]:
+        print('VERIFY FAILED: 写入后 flash 内容与镜像不一致')
+        print(f'  期望: {fw[:verify_len].hex()}')
+        print(f'  实际: {back.hex()}')
+        raise RuntimeError(
+            '写入校验失败：flash 内容没有被正确写入（可能是写保护或 flash 配置不匹配）'
+        )
+    print(f'Write verified: {verify_len} bytes at 0x{offset:08x}')
+
     # set GPR 6 to slot
     if fw_info.partition_info.slot == 1:
         fl.set32(0x400F8038, 1)
@@ -294,6 +312,42 @@ def dumpFlash(dev):
 
     print('Done!')
 
+def dump_region(dev, start, size, path, chunk=4096):
+    """通过 FlexSPI AHB 映射区高速读出 flash 内容（成块读，不是逐字读）。
+
+    上游的 dump 命令每 4 字节都要写四个寄存器，读 1MB 要几小时；
+    这里直接用 flashloader 的 ReadMemory 读 0x60000000 之后的映射区。
+    """
+    fl = flashloader.Flashloader(dev)
+
+    print('Detecting MCU type...')
+    detectMCUType(fl)
+    print('Detecting Flash type...')
+    flash_type = detectFlashType(fl)
+    print('Setting up flash')
+    setupFlash(fl, flash_type)
+
+    import time
+    t0 = time.time()
+    done = 0
+    with open(path, 'wb') as f:
+        while done < size:
+            n = min(chunk, size - done)
+            data = fl.read_memory(0x60000000 + (start - 0x60000000) + done, n)
+            if len(data) != n:
+                raise ReadFailedException(
+                    f'read at 0x{start + done:08x} returned {len(data)} bytes, expected {n}'
+                )
+            f.write(data)
+            done += n
+            if done % (64 * 1024) == 0 or done == size:
+                kb = done / 1024
+                rate = kb / max(time.time() - t0, 1e-6)
+                print(f'\r  {kb:8.0f} KB / {size/1024:.0f} KB  ({rate:.0f} KB/s)', end='')
+
+    print(f'\n  -> {path} ({size} bytes)')
+
+
 def reset(dev):
     fl = flashloader.Flashloader(dev)
     fl.reset()
@@ -310,8 +364,11 @@ if not dev:
 print(f'Found: {dev.idVendor:04x}:{dev.idProduct:04x} ({dev.manufacturer} {dev.product})')
 
 # detach kernel driver if active
-if dev.is_kernel_driver_active(0):
-    dev.detach_kernel_driver(0)
+try:
+    if dev.is_kernel_driver_active(0):
+        dev.detach_kernel_driver(0)
+except NotImplementedError:
+    pass  # Windows(libusb/WinUSB) 不支持此调用
 
 if sys.argv[1] == 'info':
     printInfo(dev)
@@ -321,6 +378,13 @@ elif sys.argv[1] == 'flash_firmware':
     flashFirmware(dev)
 elif sys.argv[1] == 'dump':
     dumpFlash(dev)
+elif sys.argv[1] == 'dump_region':
+    # dump_region <起始地址> <长度> <输出文件> [块大小]
+    if len(sys.argv) < 5:
+        print('Usage: stadiatool.py dump_region <start> <size> <out.bin> [chunk]')
+        sys.exit(1)
+    _chunk = int(sys.argv[5], 0) if len(sys.argv) > 5 else 4096
+    dump_region(dev, int(sys.argv[2], 0), int(sys.argv[3], 0), sys.argv[4], _chunk)
 elif sys.argv[1] == 'reset':
     reset(dev)
 else:
