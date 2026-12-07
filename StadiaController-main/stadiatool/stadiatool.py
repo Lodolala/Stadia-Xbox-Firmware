@@ -298,15 +298,16 @@ def flashFirmware(dev):
             back += struct.pack('<I', word if word is not None else 0)
     except Exception as exc:
         print(f'Write verification skipped: 该设备读命令不可用（{exc}）')
-        back = fw[:verify_len]
-    if back != fw[:verify_len]:
+        back = None
+    if back is not None and back != fw[:verify_len]:
         print('VERIFY FAILED: 写入后 flash 内容与镜像不一致')
         print(f'  期望: {fw[:verify_len].hex()}')
         print(f'  实际: {back.hex()}')
         raise RuntimeError(
             '写入校验失败：flash 内容没有被正确写入（可能是写保护或 flash 配置不匹配）'
         )
-    print(f'Write verified: {verify_len} bytes at 0x{offset:08x}')
+    if back is not None:
+        print(f'Write verified: {verify_len} bytes at 0x{offset:08x}')
 
     # set GPR 6 to slot
     if fw_info.partition_info.slot == 1:
