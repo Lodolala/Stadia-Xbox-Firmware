@@ -139,6 +139,39 @@ def detectFlashType(fl):
     print(f'Flash: {flash_type:x} ({flashTypes[flash_type]})')
     return flashTypes[flash_type]
 
+def probeReadable(fl, address):
+    """用 4 字节读试试 flash 是否可读（部分 flash 配置不匹配时读命令会失败）。"""
+    try:
+        fl.read32(address)
+        return True
+    except Exception:
+        return False
+
+
+def prepareFlashAccess(fl, name, address):
+    """确保 flash 可读；Giga 配置读不通时自动换 Winbond(W25Q128JW) 配置重试。
+
+    返回最终使用的配置名。读写共用同一套 FlexSPI 配置，读不通说明
+    写入也不会真正落到 flash 上，所以必须在写入前解决。
+    """
+    setupFlash(fl, name)
+    if probeReadable(fl, address):
+        return name
+
+    print(f'{name} 配置下无法读取 flash，改用 Winbond(W25Q128JW) 配置重试')
+    fcb = utils.get_data_file('flashloader_fcb_w25q128jw.bin')
+    fl.write_memory(0x2000, fcb)
+    fl.configure_memory(9, 0x2000)
+    if probeReadable(fl, address):
+        print('已切换到 Winbond 配置，flash 可读')
+        return 'Winbond-16m'
+
+    raise RuntimeError(
+        'flash 无法读取（读命令返回失败）：这颗 flash 芯片不被当前 flashloader 配置支持，'
+        '为避免写入无效请不要继续。'
+    )
+
+
 def setupFlash(fl, name):
     if name == 'Giga-16m':
         fl.set32(0x2000, 0xC0000206)
@@ -234,7 +267,9 @@ def flashFirmware(dev):
     print('Detecting Flash type...')
     flash_type = detectFlashType(fl)
     print('Setting up flash')
-    setupFlash(fl, flash_type)
+    used_config = prepareFlashAccess(fl, flash_type, 0x60040000)
+    if used_config != flash_type:
+        print(f'（实际使用配置：{used_config}）')
 
     print('Clearing GPR flags')
     fl.set32(0x400F8030, 0) # GPR 4
