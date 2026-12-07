@@ -40,16 +40,17 @@ IAD      音频功能：从接口 2 起，共 3 个
 
 Windows 因此自动给手柄接口加上 `USB\MS_COMP_XUSB10`，系统自带的 `xusb22.inf` 正好匹配这一条 —— **自动绑定，零手动操作**。
 
-### 3. 手柄名字改成 `Xbox Wireless Controller`
+### 3. 蓝牙名改成 `Xbox Wireless Controller`
 
-上游固件刷完后，设备名仍然是 `Stadia Controller rev. A`。本 fork 把镜像里的产品字符串改掉（`0x0E34D0`，等长替换，不占 payload）：
+上游固件刷完后蓝牙名是 `StadiaCBGB-xxxx`。本 fork 在首次建立 USB 连接时，把 **`BleName`** 设置键写成 `Xbox Wireless Controller`（先用 `read_setting` 读回比对，已经是 Xbox 名就跳过，不反复写 flash）：
 
-| 位置 | 效果 |
+| 位置 | 显示 |
 |---|---|
-| USB 产品字符串 | 设备管理器里手柄和音频设备都显示 **`Xbox Wireless Controller`** |
-| 蓝牙设备名（`BleName` 设置） | 配对后显示 **`Xbox Wireless Controller`**；广播包受 BLE 31 字节限制，显示为 `Xbox Wireless C` |
+| 蓝牙配对后（GATT 名） | **`Xbox Wireless Controller`** |
+| 蓝牙搜索列表（广播短名） | `Xbox Wireless C`（BLE 31 字节限制，仅前 15 字符） |
+| USB 产品名（设备管理器） | `Stadia Controller rev. A`（原厂字符串） |
 
-> 名字写成设置存储里的 `BleName` 键，**只在不是 Xbox 名时写一次**，之后自动跳过，不会反复写 flash。
+> 曾经尝试把 USB 产品字符串（镜像 `0x0E34D0`）也改成 `Xbox Wireless Controller`，但**实测会破坏 iOS 蓝牙**：iPhone 能连上却收不到任何输入。该改动已默认关闭（`STADIA_PRODUCT_NAME=1` 才启用）。
 
 ### 4. 摇杆死区修复（两种包络可选）
 
@@ -141,6 +142,8 @@ $env:STADIA_CUSTOM_PAD_MAP='0'    # 0=原厂按键, 1=助理→L3/截图→R3
 - **蓝牙没有耳机音频**：BLE 4.2 无 A2DP / LE Audio，原厂也不支持，耳机只在 USB 有线模式生效
 - **蓝牙广播名被截断**：`Xbox Wireless Controller` 24 字符，广播包只能放 15 字符，显示为 `Xbox Wireless C`；配对后从 GATT 读到的是完整名
 - **设备 ID 变了**：`045E:028E` → `045E:02FF`。XInput 与 Steam 不受影响，极少数按 VID/PID 硬编码识别手柄的软件可能不认
+- **USB 产品名仍是 `Stadia Controller rev. A`**：改成 Xbox 名会破坏 iOS 蓝牙，得不偿失
+- **有线模式 iOS 不认**：输出的是 Xbox 360 协议（XUSB），iOS 只支持蓝牙 Xbox 手柄
 - payload 上限 2112 字节，后续加功能需要把代码挪到镜像的零填充区
 
 ---
