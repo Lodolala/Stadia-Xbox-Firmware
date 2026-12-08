@@ -169,7 +169,6 @@ $env:STADIA_CUSTOM_PAD_MAP='0'    # 0=原厂按键, 1=助理→L3/截图→R3
 - **蓝牙没有耳机音频**：BLE 4.2 无 A2DP / LE Audio，原厂也不支持，耳机只在 USB 有线模式生效
 - **蓝牙广播名被截断**：`Xbox Wireless Controller` 24 字符，广播包只能放 15 字符，显示为 `Xbox Wireless C`；配对后从 GATT 读到的是完整名
 - **设备 ID 变了**：`045E:028E` → `045E:02F0`。XInput 与 Steam 不受影响，极少数按 VID/PID 硬编码识别手柄的软件可能不认
-- **只识别一个手柄**：`02FF` 会命中 Windows `xinputhid.inf` 里写死的 `HID\VID_045E&PID_02FF&IG_00`，导致同一只手柄被注册成两个 XInput 设备（且随拔插次序时好时坏）；`02F0` 不与任何 INF 匹配，因此始终只有一个
 - payload 上限 2112 字节，后续加功能需要把代码挪到镜像的零填充区
 
 ---
