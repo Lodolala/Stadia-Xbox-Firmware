@@ -81,6 +81,32 @@ Xbox 360 报文里没有这两个键的位置，默认无输出。可选编译�
 | `stock` | 无输出 | 有线无输出；蓝牙下 → **Share**（Xbox 原生分享键） |
 | `l3r3` | → **L3** | → **R3**（蓝牙下不再额外发 Share） |
 
+### 5.5 设备名称可改（不用工具也能改）
+
+镜像里有两个固定长度的名称字段，各 **25 字节**（ASCII + `\0` 填充），直接改字节即可：
+
+| 字段 | 偏移 | 默认值 |
+|---|---|---|
+| 蓝牙名（`BleName` 设置值） | `0x6013EF9E` | `Xbox Wireless Controller` |
+| USB 产品名 | `0x601234D0` | `Xbox Wireless Controller` |
+
+示例：把蓝牙名改成 `Stadia-SYDK`、USB 名改成 `Stadia Controller rev. A`
+
+```python
+from pathlib import Path
+img = bytearray(Path("bruce_pvt_xbox_audio_square_l3r3.bin").read_bytes())
+BASE = 0x60040000
+for addr, text in ((0x6013EF9E, "Stadia-SYDK"), (0x601234D0, "Stadia Controller rev. A")):
+    raw = text.encode()[:24]
+    img[addr - BASE: addr - BASE + 25] = raw + b"\0" * (25 - len(raw))
+Path("patched.bin").write_bytes(img)
+```
+
+- 名称按 ASCII 写入，超过 24 字节会截断，不足 25 字节用 `\0` 补齐。
+- **v1.0.2 起**固件会逐字节比较完整的 25 字节再决定是否写入设置，所以只改尾部（如 `Stadia-S000 → S001`）也会正常生效。
+- 蓝牙名受 BLE 广播包长度限制，系统搜索列表里可能显示为截断形式（如 `XBOX WIRELESS C`），配对后即为完整名称。
+- 图形工具（Stadia-Flasher v2.0.7+）可以直接在界面上选，不必手动改字节。
+
 ### 6. 其余沿用上游
 
 - 有线走 XUSB（`045E:02F0`），蓝牙走 Xbox Series HID（`045E:0B13`）
