@@ -45,7 +45,7 @@ EXTRA_CODE_ADDRESS = 0x6013EFB8         # 零填充区里剩下的空间，放�
 # 产品字符串：设备管理器 / 蓝牙名显示用。长度必须和原厂一致（24 字符）。
 PRODUCT_NAME_ADDRESS = 0x601234D0
 PRODUCT_NAME_OLD = b"Stadia Controller rev. A\x00"
-PRODUCT_NAME_NEW = b"Xbox Wireless Controller\x00"
+PRODUCT_NAME_NEW = b"Stadia Controller rev. A\x00"   # 有线名保持原厂
 MS_OS = HERE / "ms_os.bin"
 RUMBLE_PROPERTY_OFFSET = 0xCB28C   # step 1: GATT Write-Without-Response bit
 

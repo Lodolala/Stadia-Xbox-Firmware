@@ -121,7 +121,7 @@ _Static_assert(sizeof series_report_map == 283, "Series report map length");
 __attribute__((section(".extra2"), noinline))
 static uint32_t usb_config_prepare(uint8_t *dst, uint32_t state)
 {
-    if (state & 2u) {
+    if (state & 0x100u) {   /* 高字节 = 麦克风标志（0x2000A805） */
         copy_bytes(dst, usb_config_flash, USB_CONFIG_SIZE);
         return 256u;
     }
