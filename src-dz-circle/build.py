@@ -204,12 +204,48 @@ def build(base: bytes, payload: bytes, series_map: bytes, extra: bytes = b"",
     print(f"product name -> {PRODUCT_NAME_NEW.decode().rstrip(chr(0))!r}")
 
     # 复合 USB 配置（Xbox + UAC 音频）放在元数据区前的零填充里，不占 payload。
-    noaudio = NOAUDIO_CONFIG.read_bytes()
+    # 三档配置模板：9B 无麦克风配置头 + 8B IAD + 59B（AC 接口/头/播放链 + AC 中断端点）
+    cfg = COMPOSITE_CONFIG.read_bytes()
+
+    def walk(blob: bytes):
+        out, p = [], 0
+        while p < len(blob):
+            bl = blob[p]
+            if bl < 2:
+                break
+            out.append((p, bl, blob[p + 1]))
+            p += bl
+        return out
+
+    items = walk(cfg)
+    ac_iface_off = next(off for off, bl, t in items
+                        if t == 4 and cfg[off + 2] == 2 and cfg[off + 3] == 0)
+    ac_hdr_off = ac_iface_off + cfg[ac_iface_off]
+    assert cfg[ac_hdr_off + 1] == 0x24 and cfg[ac_hdr_off + 2] == 0x01
+    chain_start = ac_hdr_off + cfg[ac_hdr_off]
+    cs = [(off, bl) for off, bl, t in walk(cfg) if t == 0x24 and off >= chain_start]
+    play_end = cs[3][0] if len(cs) >= 4 else chain_start
+    ep_off = next(off for off, bl, t in items if t == 5 and cfg[off + 2] == 0x04)
+    head = bytearray(cfg[ac_hdr_off:ac_hdr_off + 8])
+    ids = [3]
+    head[0] = 8 + len(ids)
+    head[7] = len(ids)
+    ac_total = len(head) + len(ids) + (play_end - chain_start)
+    head[5] = ac_total & 0xFF
+    head[6] = (ac_total >> 8) & 0xFF
+    ac_block = cfg[ac_iface_off:ac_hdr_off] + bytes(head) + bytes(ids) + cfg[chain_start:play_end]
+    ac_block += cfg[ep_off:ep_off + 7]
+
+    tpl = bytearray([9, 2, 173, 0, 3, 1, 0, 0x80, 250])      # 无麦克风配置头
+    tpl += bytes([8, 0x0B, 2, 2, 1, 0, 0, 0])                # IAD
+    tpl += ac_block
+    assert len(tpl) == 76, f"template is {len(tpl)} bytes, expected 76"
+
     na_offset = NOAUDIO_CONFIG_ADDRESS - FLASH_BASE
-    if any(image[na_offset:na_offset + len(noaudio)]):
-        raise ValueError("No-audio config region is not empty")
-    write(NOAUDIO_CONFIG_ADDRESS, noaudio)
-    print(f"no-audio config {len(noaudio)} B at {NOAUDIO_CONFIG_ADDRESS:#x}")
+    if any(image[na_offset:na_offset + len(tpl)]):
+        raise ValueError("Template config region is not empty")
+    write(NOAUDIO_CONFIG_ADDRESS, tpl)
+    print(f"config templates {len(tpl)} B at {NOAUDIO_CONFIG_ADDRESS:#x}")
 
     composite = COMPOSITE_CONFIG.read_bytes()
     cfg_offset = COMPOSITE_CONFIG_ADDRESS - FLASH_BASE

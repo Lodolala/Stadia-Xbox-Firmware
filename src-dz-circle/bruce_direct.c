@@ -100,24 +100,42 @@ static const uint8_t *const usb_device = (const uint8_t *)0x6013ef84;
 // 复合配置（Xbox 接口 + 原厂 UAC 音频）放在镜像末尾的一处零填充区里，
 // 由 build.py 从 make_composite_config.py 的产物写入，不占 payload 空间。
 static const uint8_t *const usb_config_flash = (const uint8_t *)0x6013ee4a;
-// 未插耳机时使用的配置（只有 Xbox 接口，无音频），由 build.py 写入
-static const uint8_t *const usb_config_noaudio = (const uint8_t *)0x6013ebfc;
-// 原厂插孔检测状态：struct 0x200064C0 + 0x4344（非 0 = 插了耳机）
-static const uint8_t *const headset_state = (const uint8_t *)0x2000a804;
 
 // Microsoft OS 1.0 描述符（同样放在零填充区，见 make_ms_os.py）
 // 让 Windows 给手柄接口挂上兼容 ID USB\MS_COMP_XUSB10，从而自动绑定 xusb22。
 static const uint8_t *const ms_os_string = (const uint8_t *)0x6013ef4a;  // 18 B
 static const uint8_t *const ms_os_compat = (const uint8_t *)0x6013ef5c;  // 40 B
 
-// 蓝牙名的设置键/值（同样在零填充区，见 make_ms_os.py）
-#ifdef STADIA_SET_BLE_NAME
-static const char *const ble_name_key = (const char *)0x6013ef96;   // "BleName"
-static const void *const ble_name_value = (const void *)0x6013ef9e; // "Xbox Wireless Controller"
-#define BLE_NAME_LEN 25
-#endif
+
 
 _Static_assert(sizeof series_report_map == 283, "Series report map length");
+
+// 从 173 字节配置里拼接的 6 个片段：(目标偏移, 长度, 源(tpl=1/cfg=0), 源偏移)
+// 按插孔状态构建复合配置描述符（放 .extra2，不占 payload）：
+//   无耳机   → 先按无麦克风拼接，再把头改成 49 字节 / 1 接口
+//   三节耳机 → 173 字节（无采集端点）
+//   四节耳麦 → 完整 256 字节
+// 按插孔状态构建配置描述符（放 .extra2，不占 payload）：
+//   无耳机 → 拼 173 字节后把头改成 49 / 1 接口；三节 → 173；四节 → 完整 256
+// 模板在 0x6013EBFC：[0..9) 无麦克风配置头，[8..75) IAD + AC 块（含中断端点）
+__attribute__((section(".extra2"), noinline))
+static uint32_t usb_config_prepare(uint8_t *dst, uint32_t state)
+{
+    if (state & 2u) {
+        copy_bytes(dst, usb_config_flash, USB_CONFIG_SIZE);
+        return 256u;
+    }
+    const uint8_t *tpl = (const uint8_t *)0x6013ebfc;
+    copy_bytes(dst, tpl, 9);
+    copy_bytes(dst + 9, usb_config_flash + 9, 40);
+    copy_bytes(dst + 49, tpl + 9, 67);
+    copy_bytes(dst + 116, usb_config_flash + 0x95, 57);
+    if (state & 1u) return 173u;
+    dst[2] = 49u;
+    dst[3] = 0u;
+    dst[4] = 1u;
+    return 49u;
+}
 
 static ReportBuffers *input_buffers(void)
 {
@@ -138,28 +156,7 @@ static ReportBuffers *input_buffers(void)
     return existing;
 }
 
-#ifdef STADIA_SET_BLE_NAME
-// 放在 flash 零填充区（0x6013EFC8 起），不占 payload。
-// 只写一次：读回 BleName，已经是 "Xbox" 开头就不再写。
-__attribute__((section(".extra2"), noinline))
-static void ble_name_ensure(void *store, uint8_t *probe)
-{
-    const uint8_t *want = (const uint8_t *)ble_name_value;
-    // 比较第 4–7 字节：三种预设（Stadia-XXXX / Xbox-XXXX / Xbox Wireless Controller）
-    // 在这一段互不相同；只比首字节或首 4 字节会漏掉"仅编号不同"的情况。
-    if (read_setting(store, ble_name_key, probe, BLE_NAME_LEN, 0) != 0) {
-        write_setting(store, ble_name_key, ble_name_value, BLE_NAME_LEN);
-        return;
-    }
-    // 逐字节比较整串：只比前几个字节会漏掉"仅尾部不同"（Stadia-S000 → S001）的情况
-    for (uint32_t i = 0; i < BLE_NAME_LEN; i++) {
-        if (probe[i] != want[i]) {
-            write_setting(store, ble_name_key, ble_name_value, BLE_NAME_LEN);
-            return;
-        }
-    }
-}
-#endif
+
 
 
 uint32_t bruce_direct_usb_init(uint32_t controller, void *config, void **handle)
@@ -173,10 +170,7 @@ uint32_t bruce_direct_usb_init(uint32_t controller, void *config, void **handle)
         saved_rate < STADIA_RATE_COUNT) {
         buffers->rate = saved_rate;
     }
-#ifdef STADIA_SET_BLE_NAME
-    // 只写一次：读回 BleName 比对，函数本体放在 .extra2 段（.extra 已满）
-    if (store) ble_name_ensure(store, buffers->usb);
-#endif
+
     return init_usb(controller, config, handle);
 }
 
@@ -243,17 +237,14 @@ uint32_t bruce_direct_usb_event(void *handle, uint32_t event, void *param)
         uint8_t speed;
         uint32_t status = usb_status(handle, USB_SPEED_STATUS, &speed);
         if (status != 0) return status;
-        // 插了耳机才用带音频的配置；否则只有 Xbox 接口，Windows 不会出现音频设备
-        copy_bytes(buffers->usb_config,
-                   headset_state[0] ? usb_config_flash : usb_config_noaudio,
-                   USB_CONFIG_SIZE);
+        // 按插孔状态构建配置（无耳机 / 三节只播放 / 四节带麦克风）
+        uint32_t cfg_len = usb_config_prepare(buffers->usb_config, *(const uint16_t *)0x2000a804);
         const StadiaReportRate *rate = &stadia_report_rates[buffers->rate];
         buffers->usb_config[USB_IN_INTERVAL] = speed == USB_HIGH_SPEED ? rate->high_speed_interval
                                                                      : rate->full_speed_interval;
         buffers->usb_config[USB_OUT_INTERVAL] = speed == USB_HIGH_SPEED ? 6 : 4;
         // 长度取自描述符自身的 wTotalLength，避免和缓冲区容量不一致
-        uint32_t length = (uint32_t)buffers->usb_config[2] | ((uint32_t)buffers->usb_config[3] << 8);
-        *(ByteSpan *)param = (ByteSpan){buffers->usb_config, length};
+        *(ByteSpan *)param = (ByteSpan){buffers->usb_config, cfg_len};
         return 0;
     }
     if (event == USB_STRING_DESCRIPTOR) {
