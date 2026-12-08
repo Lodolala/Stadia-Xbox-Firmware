@@ -100,6 +100,10 @@ static const uint8_t *const usb_device = (const uint8_t *)0x6013ef84;
 // 复合配置（Xbox 接口 + 原厂 UAC 音频）放在镜像末尾的一处零填充区里，
 // 由 build.py 从 make_composite_config.py 的产物写入，不占 payload 空间。
 static const uint8_t *const usb_config_flash = (const uint8_t *)0x6013ee4a;
+// 未插耳机时使用的配置（只有 Xbox 接口，无音频），由 build.py 写入
+static const uint8_t *const usb_config_noaudio = (const uint8_t *)0x6013ebfc;
+// 原厂插孔检测状态：struct 0x200064C0 + 0x4344（非 0 = 插了耳机）
+static const uint8_t *const headset_state = (const uint8_t *)0x2000a804;
 
 // Microsoft OS 1.0 描述符（同样放在零填充区，见 make_ms_os.py）
 // 让 Windows 给手柄接口挂上兼容 ID USB\MS_COMP_XUSB10，从而自动绑定 xusb22。
@@ -123,7 +127,6 @@ static ReportBuffers *input_buffers(void)
     void *raw = allocate(sizeof *buffers + 31);
     if (!raw) return NULL;
     buffers = (ReportBuffers *)(((uintptr_t)raw + 31) & ~(uintptr_t)31);
-    copy_bytes(buffers->usb_config, usb_config_flash, USB_CONFIG_SIZE);
     buffers->rate = 0;
     buffers->rate_chord = false;
     buffers->suppress_guide = false;
@@ -157,6 +160,7 @@ static void ble_name_ensure(void *store, uint8_t *probe)
     }
 }
 #endif
+
 
 uint32_t bruce_direct_usb_init(uint32_t controller, void *config, void **handle)
 {
@@ -239,6 +243,10 @@ uint32_t bruce_direct_usb_event(void *handle, uint32_t event, void *param)
         uint8_t speed;
         uint32_t status = usb_status(handle, USB_SPEED_STATUS, &speed);
         if (status != 0) return status;
+        // 插了耳机才用带音频的配置；否则只有 Xbox 接口，Windows 不会出现音频设备
+        copy_bytes(buffers->usb_config,
+                   headset_state[0] ? usb_config_flash : usb_config_noaudio,
+                   USB_CONFIG_SIZE);
         const StadiaReportRate *rate = &stadia_report_rates[buffers->rate];
         buffers->usb_config[USB_IN_INTERVAL] = speed == USB_HIGH_SPEED ? rate->high_speed_interval
                                                                      : rate->full_speed_interval;

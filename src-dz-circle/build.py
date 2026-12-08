@@ -36,6 +36,8 @@ METADATA_OFFSET = 0xFF000          # IVT + CSF + signature, must stay untouched
 SERIES_MAP_ADDRESS = 0x6011E59E
 COMPOSITE_CONFIG_ADDRESS = 0x6013EE4A   # 元数据区前的零填充，见 make_composite_config.py
 COMPOSITE_CONFIG = HERE / "composite_config.bin"
+NOAUDIO_CONFIG = HERE / "composite_config_noaudio.bin"
+NOAUDIO_CONFIG_ADDRESS = 0x6013EBFC   # 音频配置前的零填充，见 make_composite_config.py
 MS_OS_ADDRESS = 0x6013EF4A              # 复合配置之后，见 make_ms_os.py
 EXTRA2_CODE_ADDRESS = 0x6013CCDA      # 另一处零填充，放 usb_receive
 EXTRA_CODE_ADDRESS = 0x6013EFB8         # 零填充区里剩下的空间，放不占 payload 的代码
@@ -202,6 +204,13 @@ def build(base: bytes, payload: bytes, series_map: bytes, extra: bytes = b"",
     print(f"product name -> {PRODUCT_NAME_NEW.decode().rstrip(chr(0))!r}")
 
     # 复合 USB 配置（Xbox + UAC 音频）放在元数据区前的零填充里，不占 payload。
+    noaudio = NOAUDIO_CONFIG.read_bytes()
+    na_offset = NOAUDIO_CONFIG_ADDRESS - FLASH_BASE
+    if any(image[na_offset:na_offset + len(noaudio)]):
+        raise ValueError("No-audio config region is not empty")
+    write(NOAUDIO_CONFIG_ADDRESS, noaudio)
+    print(f"no-audio config {len(noaudio)} B at {NOAUDIO_CONFIG_ADDRESS:#x}")
+
     composite = COMPOSITE_CONFIG.read_bytes()
     cfg_offset = COMPOSITE_CONFIG_ADDRESS - FLASH_BASE
     if any(image[cfg_offset:cfg_offset + len(composite)]):

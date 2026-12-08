@@ -140,6 +140,15 @@ def main() -> int:
     out = HERE / "composite_config.bin"
     out.write_bytes(config)
     print(f"\n已写入 {out} ({len(config)} 字节)")
+
+    # 无音频版本：只有 Xbox 接口（0），用于"没插耳机"时不让 Windows 看到音频设备
+    noaudio_body = XUSB_BLOCK
+    noaudio_total = 9 + len(noaudio_body)
+    noaudio = bytes([9, 2, noaudio_total & 0xFF, noaudio_total >> 8, 1, 1, 0, 0x80, 250]) + noaudio_body
+    assert len(noaudio) == noaudio_total
+    out2 = HERE / "composite_config_noaudio.bin"
+    out2.write_bytes(noaudio)
+    print(f"已写入 {out2} ({len(noaudio)} 字节，无音频)")
     return 0
 
 
