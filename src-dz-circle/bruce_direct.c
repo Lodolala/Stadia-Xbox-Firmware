@@ -14,8 +14,14 @@ enum {
     USB_INVALID_HANDLE = 3,
     USB_GAMEPAD_ENDPOINT = 3,
     USB_CONFIG_SIZE = 288,
-    USB_IN_INTERVAL = 41,
-    USB_OUT_INTERVAL = 48,
+#ifndef STADIA_EP_IN_OFFSET
+#define STADIA_EP_IN_OFFSET 35
+#endif
+#ifndef STADIA_EP_OUT_OFFSET
+#define STADIA_EP_OUT_OFFSET 42
+#endif
+    USB_IN_INTERVAL = STADIA_EP_IN_OFFSET + 6,
+    USB_OUT_INTERVAL = STADIA_EP_OUT_OFFSET + 6,
     USB_SPEED_STATUS = 2,
     USB_HIGH_SPEED = 2,
     USB_DEVICE_ROLE = 2,
@@ -101,9 +107,11 @@ static const uint8_t *const ms_os_string = (const uint8_t *)0x6013ef4a;  // 18 B
 static const uint8_t *const ms_os_compat = (const uint8_t *)0x6013ef5c;  // 40 B
 
 // 蓝牙名的设置键/值（同样在零填充区，见 make_ms_os.py）
+#ifdef STADIA_SET_BLE_NAME
 static const char *const ble_name_key = (const char *)0x6013ef96;   // "BleName"
 static const void *const ble_name_value = (const void *)0x6013ef9e; // "Xbox Wireless Controller"
 #define BLE_NAME_LEN 25
+#endif
 
 _Static_assert(sizeof series_report_map == 283, "Series report map length");
 

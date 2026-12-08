@@ -78,7 +78,14 @@ def compile_payload() -> tuple[bytes, bytes]:
         elf = Path(tmp) / "bruce.elf"
         raw = Path(tmp) / "section.bin"
 
-        extra = []
+        # 端点描述符在复合配置里的位置（随是否包含 HID 描述符而变化），
+        # 扫描生成好的 composite_config.bin 得到，避免在 C 里硬编码偏移。
+        blob = (HERE / "composite_config.bin").read_bytes()
+        in_off = blob.find(bytes([7, 5, 0x83]))
+        out_off = blob.find(bytes([7, 5, 0x03]))
+        if in_off < 0 or out_off < 0:
+            raise ValueError("endpoint descriptors not found in composite config")
+        extra = [f"-DSTADIA_EP_IN_OFFSET={in_off}", f"-DSTADIA_EP_OUT_OFFSET={out_off}"]
         if os.environ.get("STADIA_CUSTOM_PAD_MAP") == "1":
             extra.append("-DSTADIA_CUSTOM_PAD_MAP")
         if os.environ.get("STADIA_SET_BLE_NAME") == "1":
@@ -201,6 +208,32 @@ def build(base: bytes, payload: bytes, series_map: bytes, extra: bytes = b"",
         raise ValueError("Composite config region is not empty")
     write(COMPOSITE_CONFIG_ADDRESS, composite)
     print(f"composite config {len(composite)} B at {COMPOSITE_CONFIG_ADDRESS:#x}")
+
+    # 实验：把 HID 报告描述符的 usage 从 Gamepad 改成厂商自定义，
+    # 让 Windows 不再把它注册成第二个 XInput 设备。
+    if os.environ.get("STADIA_HID_VENDOR") == "1":
+        hid_off = 0x60103BA0 - FLASH_BASE
+        if image[hid_off:hid_off + 4] != bytes([0x05, 0x01, 0x09, 0x05]):
+            raise ValueError("unexpected HID report descriptor at 0x60103ba0")
+        write(0x60103BA0, bytes([0x05, 0x0C, 0x09, 0x01]))  # 等长：改 Consumer 页
+        print("HID usage -> consumer 0x0C")
+
+    # 实验：强制 BLE 配对走 Just Works（NoInputNoOutput + 无 MITM）。
+    # smp_build_pairing_cmd 里分别用 ldrb.w 读 io_cap(p_cb+0x18e) 与 auth_req(p_cb+0x192)，
+    # 改成常量即可让响应包不再要求 Passkey。
+    if os.environ.get("STADIA_BLE_JUSTWORKS") == "1":
+        io_cap_addr = 0x600C1C6E          # ldrb.w r2,[r2,#0x18e]
+        auth_addr = 0x600C1C8A            # ldrb.w r2,[r2,#0x192]
+        cur_io = image[io_cap_addr - FLASH_BASE: io_cap_addr - FLASH_BASE + 4]
+        cur_auth = image[auth_addr - FLASH_BASE: auth_addr - FLASH_BASE + 4]
+        if cur_io != bytes.fromhex("92f88e21") or cur_auth != bytes.fromhex("92f89221"):
+            raise ValueError(f"unexpected SMP code: io={cur_io.hex()} auth={cur_auth.hex()}")
+        # 可分别指定：STADIA_BLE_IOCAP=3 STADIA_BLE_AUTH=9
+        iocap = int(os.environ.get("STADIA_BLE_IOCAP", "3"), 16)
+        auth = int(os.environ.get("STADIA_BLE_AUTH", "9"), 16)
+        write(io_cap_addr, bytes([iocap, 0x22, 0x00, 0xBF]))   # movs r2,#iocap; nop
+        write(auth_addr, bytes([auth, 0x22, 0x00, 0xBF]))      # movs r2,#auth; nop
+        print(f"BLE SMP -> io_cap={iocap:#x} auth_req={auth:#x}")
 
     # Microsoft OS 1.0 描述符（握手字符串 + 兼容 ID 表 + 空属性表）
     msos = MS_OS.read_bytes()

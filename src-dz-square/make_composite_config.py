@@ -19,6 +19,8 @@ STOCK_CONFIG_LEN = 287
 KEEP_STOCK_NUMBERS = True
 
 # 现在 Xbox 固件里的接口 0 块（接口描述符 + HID 描述符 + 两个中断端点）
+import os
+
 XUSB_BLOCK = bytes([
     9, 4, 0, 0, 2, 0xFF, 0x5D, 1, 0,
     17, 0x21, 0, 1, 1, 0x25, 0x83, 20, 0, 0, 0, 0, 0x13, 0x03, 8, 0, 0,
@@ -26,6 +28,19 @@ XUSB_BLOCK = bytes([
     7, 5, 0x03, 3, 32, 0, 6,
 ])
 assert len(XUSB_BLOCK) == 40
+
+# 去掉 Xbox 接口里的 HID 描述符（17 字节）：
+# 这样 Windows 不会再为同一只手柄额外创建一个 HID 手柄节点，
+# 一些工具就不会报「检测到多个手柄」。XInput 走 xusb22，不依赖它。
+if os.environ.get("STADIA_HID_TYPE_VENDOR") == "1":
+    # 保留 HID 描述符的 17 字节（布局/偏移不变），只把类型 0x21 改成 0x22，
+    # 让 Windows 不再把它当 HID 设备，从而不生成 IG_xx 集合、不注册第二个 XInput。
+    XUSB_BLOCK = XUSB_BLOCK[:10] + bytes([0x22]) + XUSB_BLOCK[11:]
+    assert len(XUSB_BLOCK) == 40
+
+if os.environ.get("STADIA_NO_HID_DESC") == "1":
+    XUSB_BLOCK = XUSB_BLOCK[:9] + XUSB_BLOCK[9 + 17:]
+    assert len(XUSB_BLOCK) == 23
 
 
 def walk(data: bytes, start: int, total: int):

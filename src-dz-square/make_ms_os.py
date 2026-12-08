@@ -41,7 +41,7 @@ blob = string_desc + compat   # props 没有用到，不写入
 # 4) 设备描述符（VID 045E / PID 02FF：避开 xusb22 的父设备匹配，改由 MS OS 兼容 ID 绑定）
 device_desc = bytes([
     18, 1, 0x00, 0x02, 0x00, 0x00, 0x00, 64,
-    0x5e, 0x04, 0xff, 0x02, 0x14, 0x01, 1, 2, 3, 1,
+    0x5e, 0x04, 0xf0, 0x02, 0x14, 0x01, 1, 2, 3, 1,
 ])
 assert len(device_desc) == 18
 
