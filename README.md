@@ -52,16 +52,18 @@ IAD      音频功能：从接口 2 起，共 3 个
 
 Windows 因此自动给手柄接口加上 `USB\MS_COMP_XUSB10`，系统自带的 `xusb22.inf` 正好匹配这一条 —— **自动绑定，零手动操作**。
 
-### 3. 手柄名字改成 `Xbox Wireless Controller`
+### 3. 手柄名字可改（默认 `Xbox Wireless Controller`）
 
-上游固件刷完后，设备名仍然是 `Stadia Controller rev. A`。本 fork 把镜像里的产品字符串改掉（`0x0E34D0`，等长替换，不占 payload）：
+上游固件刷完后，设备名仍然是 `Stadia Controller rev. A`。本 fork 把镜像里的两个名称字段改掉（等长替换，不占 payload）：
 
-| 位置 | 效果 |
-|---|---|
-| USB 产品字符串 | 设备管理器里手柄和音频设备都显示 **`Xbox Wireless Controller`** |
-| 蓝牙设备名（`BleName` 设置） | 配对后显示 **`Xbox Wireless Controller`**；广播包受 BLE 31 字节限制，显示为 `Xbox Wireless C` |
+| 位置 | 镜像内偏移 | 默认值 | 效果 |
+|---|---|---|---|
+| USB 产品字符串 | `0x601234D0`（镜像内 `0x0E34D0`） | `Xbox Wireless Controller` | 设备管理器里手柄与音频设备都显示该名字 |
+| 蓝牙设备名（`BleName` 设置） | `0x6013EF9E` | `Xbox Wireless Controller` | 配对后显示该名字；广播包受 BLE 31 字节限制，搜索列表显示为截断形式（如 `Xbox Wireless C`） |
 
-> 名字写成设置存储里的 `BleName` 键，**只在不是 Xbox 名时写一次**，之后自动跳过，不会反复写 flash。
+两个字段都可以改，规则与手动改法见 [5.5 设备名称可改](#55-设备名称可改不用工具也能改)；图形工具（Stadia-Flasher v2.0.7+）可直接在界面选择 `Stadia-编号` / `Xbox-编号` / 固定名。
+
+> 蓝牙名写入设置存储的 `BleName` 键：固件会**逐字节比较**当前存的值与镜像里的值，不同才写入，相同则跳过，不会反复写 flash。
 
 ### 4. 摇杆死区修复（两种包络可选）
 
