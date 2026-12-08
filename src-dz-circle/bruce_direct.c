@@ -138,11 +138,22 @@ static ReportBuffers *input_buffers(void)
 #ifdef STADIA_SET_BLE_NAME
 // 放在 flash 零填充区（0x6013EFC8 起），不占 payload。
 // 只写一次：读回 BleName，已经是 "Xbox" 开头就不再写。
-__attribute__((section(".extra"), noinline))
+__attribute__((section(".extra2"), noinline))
 static void ble_name_ensure(void *store, uint8_t *probe)
 {
-    if (read_setting(store, ble_name_key, probe, BLE_NAME_LEN, 0) != 0 || probe[0] != 0x58) {
+    const uint8_t *want = (const uint8_t *)ble_name_value;
+    // 比较第 4–7 字节：三种预设（Stadia-XXXX / Xbox-XXXX / Xbox Wireless Controller）
+    // 在这一段互不相同；只比首字节或首 4 字节会漏掉"仅编号不同"的情况。
+    if (read_setting(store, ble_name_key, probe, BLE_NAME_LEN, 0) != 0) {
         write_setting(store, ble_name_key, ble_name_value, BLE_NAME_LEN);
+        return;
+    }
+    // 逐字节比较整串：只比前几个字节会漏掉"仅尾部不同"（Stadia-S000 → S001）的情况
+    for (uint32_t i = 0; i < BLE_NAME_LEN; i++) {
+        if (probe[i] != want[i]) {
+            write_setting(store, ble_name_key, ble_name_value, BLE_NAME_LEN);
+            return;
+        }
     }
 }
 #endif
@@ -159,7 +170,7 @@ uint32_t bruce_direct_usb_init(uint32_t controller, void *config, void **handle)
         buffers->rate = saved_rate;
     }
 #ifdef STADIA_SET_BLE_NAME
-    // 只写一次：读回 BleName 比对，函数本体在 flash 零填充区（.extra 段）
+    // 只写一次：读回 BleName 比对，函数本体放在 .extra2 段（.extra 已满）
     if (store) ble_name_ensure(store, buffers->usb);
 #endif
     return init_usb(controller, config, handle);
@@ -289,7 +300,7 @@ uint32_t bruce_direct_usb_send(void *handle, uint32_t endpoint, const uint8_t *d
 }
 
 #ifdef STADIA_RELOCATE_RECEIVE
-__attribute__((section(".extra2")))
+__attribute__((section(".extra")))
 #endif
 void bruce_direct_usb_receive(const uint8_t *data, uint32_t size)
 {
