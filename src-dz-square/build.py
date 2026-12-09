@@ -92,6 +92,8 @@ def compile_payload() -> tuple[bytes, bytes]:
             extra.append("-DSTADIA_CUSTOM_PAD_MAP")
         if os.environ.get("STADIA_SET_BLE_NAME") == "1":
             extra.append("-DSTADIA_SET_BLE_NAME")
+        if os.environ.get("STADIA_ERASE_BLENAME") == "1":
+            extra.append("-DSTADIA_ERASE_BLENAME")
         if os.environ.get("STADIA_RELOCATE_RECEIVE") == "1":
             extra.append("-DSTADIA_RELOCATE_RECEIVE")
         if os.environ.get("STADIA_NO_RATE_FEEDBACK") == "1":
@@ -201,6 +203,7 @@ def build(base: bytes, payload: bytes, series_map: bytes, extra: bytes = b"",
     if image[name_offset:name_offset + len(PRODUCT_NAME_OLD)] != PRODUCT_NAME_OLD:
         raise ValueError("Unexpected product string in base image")
     write(PRODUCT_NAME_ADDRESS, PRODUCT_NAME_NEW)
+
     print(f"product name -> {PRODUCT_NAME_NEW.decode().rstrip(chr(0))!r}")
 
     # 复合 USB 配置（Xbox + UAC 音频）放在元数据区前的零填充里，不占 payload。
@@ -287,6 +290,11 @@ def build(base: bytes, payload: bytes, series_map: bytes, extra: bytes = b"",
         raise ValueError("MS OS descriptor region is not empty")
     write(MS_OS_ADDRESS, msos)
     print(f"MS OS descriptors {len(msos)} B at {MS_OS_ADDRESS:#x}")
+    # ble name: leave empty -> firmware erases BleName, template regenerates it
+    ble_off = 0x6013EF9E - FLASH_BASE
+    image[ble_off:ble_off + 25] = bytes(25)
+    print("ble name -> (empty, auto-generated)")
+
 
     # 零填充区里的代码段（.extra），和描述符共用这块空隙，不占 payload。
     if extra:

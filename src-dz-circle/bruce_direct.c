@@ -137,6 +137,13 @@ static uint32_t usb_config_prepare(uint8_t *dst, uint32_t state)
     return 49u;
 }
 
+// 擦掉 BleName：调用固件底层的删除原语 (store, key)。放 .extra，不占 payload。
+__attribute__((section(".extra"), noinline))
+static void ble_name_erase(void *store)
+{
+    ((int (*)(void *, const char *))0x6010112d)(store, (const char *)0x6013ef96);
+}
+
 static ReportBuffers *input_buffers(void)
 {
     ReportBuffers *buffers = atomic_load(&report_buffers);
@@ -169,6 +176,19 @@ uint32_t bruce_direct_usb_init(uint32_t controller, void *config, void **handle)
     if (store && read_setting(store, rate_key, &saved_rate, sizeof saved_rate, 0) == 0 &&
         saved_rate < STADIA_RATE_COUNT) {
         buffers->rate = saved_rate;
+    }
+
+    // 蓝牙名同步：
+    //   镜像里名字非空 → 写成自定义名（写进设置存储，下次启动生效）
+    //   为空          → 调用固件自带的两处擦除接口，删掉 BleName，
+    //                  让蓝牙栈在下次启动时用模板生成名字
+    if (store) {
+        const uint8_t *nm = (const uint8_t *)0x6013ef9e;
+        if (nm[0]) {
+            write_setting(store, (const void *)0x6013ef96, nm, 25);
+        } else {
+            ble_name_erase(store);
+        }
     }
 
     return init_usb(controller, config, handle);

@@ -54,32 +54,44 @@ IAD      音频功能：从接口 2 起，共 3 个
 
 Windows 因此自动给手柄接口加上 `USB\MS_COMP_XUSB10`，系统自带的 `xusb22.inf` 正好匹配这一条 —— **自动绑定，零手动操作**。
 
-### 3. 手柄名字可改（默认 `Xbox Wireless Controller`）
+### 3. 手柄名字：默认自动生成，可任意自定义
 
-上游固件刷完后设备名是 `Stadia Controller rev. A`。本 fork 把镜像里两处**固定 25 字节**的名称字段改成 `Xbox Wireless Controller`（等长替换，不占 payload），并且可以按需改成别的名字。
+固件里有**两处固定 25 字节**的名称字段，都在镜像里，等长替换、不占 payload：
 
-| 字段 | 绝对地址 | 镜像内偏移 | 默认值 | 效果 |
+| 字段 | 绝对地址 | 镜像内偏移 | 默认值 | 作用 |
 |---|---|---|---|---|
-| USB 产品字符串 | `0x601234D0` | `0x0E34D0` | `Xbox Wireless Controller` | 设备管理器里手柄与音频设备都显示该名字 |
-| 蓝牙设备名（`BleName` 设置） | `0x6013EF9E` | `0x0FEF9E` | `Xbox Wireless Controller` | 配对后显示该名字 |
+| USB 产品字符串 | `0x601234D0` | `0x0E34D0` | `Stadia Controller rev. A` | 设备管理器与音频端点显示的名字 |
+| 蓝牙名（写入 `BleName` 设置） | `0x6013EF9E` | `0x0FEF9E` | **空** | 空 = 自动生成；非空 = 自定义名 |
 
-- 名称按 **ASCII** 写入，每处 25 字节，不足用 `\0` 补齐，超过 24 字节截断。
-- 蓝牙名会写入设置存储的 `BleName` 键：固件**逐字节比较**当前存的值与镜像里的值，不同才写，相同则跳过，不会反复写 flash。
-- 蓝牙广播包受 BLE 31 字节限制，系统搜索列表里可能显示截断形式（如 `XBOX WIRELESS C`），配对后即为完整名称。
-- **v1.0.2 起**支持只改尾部（如 `Stadia-S000 → S001`）：早前按“前几个字节”判断是否需要写入，这类改名会被误判为没变化。
-- 图形工具（Stadia-Flasher v2.0.7+）可直接在界面上选 `Stadia-编号` / `Xbox-编号` / 固定名，不需要手动改字节。
+**蓝牙名规则**
 
-手动改名示例（只有源码/镜像时）：
+- **字段为空**（发布镜像默认）→ 固件启动时调用内置的设置擦除接口清掉 `BleName`，蓝牙栈下次启动用模板生成：
+  `Stadia` + 序列号后 4 位 + `-` + 蓝牙 MAC 后 2 字节（例如 `StadiaSYDK-d278`）
+- **字段非空** → 固件把该名字写进设置存储，手柄广播这个名字
+- 两种写法都按 **ASCII**，最多 24 个字符（字母、数字、空格、符号），不足用 `\0` 补齐
+- 自动生成需要**断电重启一次**才生效：擦除发生在 USB 初始化阶段，晚于蓝牙栈读取名字
+
+**为什么自动名可以“恢复”**
+
+早期版本直接把名字写死进设置存储，之后刷任何固件都会显示旧名。现在改成「字段为空 → 擦除设置」，
+所以只要刷一次默认镜像（或工具里选「原厂自动」），旧的自定义名就会被清掉；
+此后刷**任何非自定义镜像**（含官方原厂镜像、Stadia 模式镜像）都会保持自动名称。
+
+**手动改名示例（只有源码 / 镜像时）**
 
 ```python
 from pathlib import Path
 img = bytearray(Path("bruce_pvt_xbox_audio_square_l3r3.bin").read_bytes())
 BASE = 0x60040000
-for addr, text in ((0x6013EF9E, "Stadia-SYDK"), (0x601234D0, "Stadia Controller rev. A")):
+for addr, text in ((0x6013EF9E, "My Controller"),   # 蓝牙：留空则自动生成
+                   (0x601234D0, "Stadia Controller rev. A")):  # 有线
     raw = text.encode()[:24]
     img[addr - BASE: addr - BASE + 25] = raw + b"\0" * (25 - len(raw))
 Path("patched.bin").write_bytes(img)
 ```
+
+- 蓝牙广播受 BLE 31 字节限制，搜索列表里约显示 15 个字符，配对后为完整名
+- 图形工具（Stadia-Flasher v2.1.0+）可直接选「原厂自动 / 自定义」，不需要手动改字节
 
 ### 4. 摇杆死区修复（两种包络可选）
 
